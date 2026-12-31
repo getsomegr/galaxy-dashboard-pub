@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Fake docker CLI for scale tests. Reads fixtures named by DOCKER_HOST."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+
+def _machine_id() -> str:
+    host = os.environ.get("DOCKER_HOST", "")
+    marker = "galaxy-fake/"
+    if marker in host:
+        name = host.rsplit("/", 1)[-1]
+        if name.endswith(".sock"):
+            name = name[: -len(".sock")]
+        return name
+    return os.environ.get("GALAXY_FAKE_MACHINE", "").strip()
+
+
+def _load(machine_id: str) -> dict:
+    root = Path(os.environ["GALAXY_FAKE_FIXTURES"])
+    path = root / f"{machine_id}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _ps_rows(containers: list[dict]) -> str:
+    lines = []
+    for item in containers:
+        row = {
+            "ID": item.get("id", ""),
+            "Names": item.get("name", ""),
+            "Image": item.get("image", "fake:latest"),
+            "Status": item.get("status", "Up 1 hour"),
+            "State": item.get("state", "running"),
+            "Ports": item.get("ports", ""),
+            "Labels": (
+                f"com.docker.compose.project={item['compose_project']},"
+                f"com.docker.compose.service={item.get('compose_service', item.get('name', ''))}"
+                if item.get("compose_project")
+                else ""
+            ),
+        }
+        lines.append(json.dumps(row, separators=(",", ":")))
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _stats_rows(containers: list[dict], names: list[str]) -> str:
+    wanted = set(names) if names else None
+    lines = []
+    for item in containers:
+        if wanted is not None and item.get("name") not in wanted:
+            continue
+        row = {
+            "ID": item.get("id", ""),
+            "Name": item.get("name", ""),
+            "CPUPerc": item.get("cpu", "1.00%"),
+            "MemUsage": item.get("mem", "10MiB / 1GiB"),
+            "MemPerc": item.get("mem_perc", "1.00%"),
+            "NetIO": item.get("net_io", "1kB / 1kB"),
+        }
+        lines.append(json.dumps(row, separators=(",", ":")))
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _inspect(container: dict) -> str:
+    payload = [
+        {
+            "Id": container.get("id", "") + "0" * 52,
+            "Name": "/" + container.get("name", ""),
+            "RestartCount": 0,
+            "State": {
+                "Status": container.get("state", "running"),
+                "StartedAt": "2026-01-01T00:00:00Z",
+                "Health": {"Status": container.get("health", "healthy")},
+            },
+            "Config": {"Image": container.get("image", "fake:latest")},
+            "NetworkSettings": {"Ports": {}},
+        }
+    ]
+    return json.dumps(payload)
+
+
+def main(argv: list[str]) -> int:
+    machine_id = _machine_id()
+    if not machine_id:
+        sys.stderr.write("fake docker: missing machine id\n")
+        return 2
+    try:
+        fixture = _load(machine_id)
+    except OSError as exc:
+        sys.stderr.write(f"fake docker: {exc}\n")
+        return 2
+
+    fail = fixture.get("fail")
+    if fail == "timeout":
+        time.sleep(float(fixture.get("sleep", 30)))
+        sys.stderr.write("fake docker: still hanging\n")
+        return 1
+    if fail:
+        sys.stderr.write(str(fixture.get("error") or "Cannot connect to the Docker daemon\n"))
+        return 1
+
+    containers = list(fixture.get("containers") or [])
+    args = argv[1:]
+    if not args:
+        sys.stderr.write("fake docker: missing command\n")
+        return 2
+
+    cmd = args[0]
+    if cmd == "ps":
+        sys.stdout.write(_ps_rows(containers))
+        return 0
+    if cmd == "stats":
+        names = [a for a in args[1:] if not a.startswith("-") and a not in {"--format", "json", "{{json .}}"}]
+        # drop format value if present
+        cleaned = []
+        skip_next = False
+        for a in args[1:]:
+            if skip_next:
+                skip_next = False
+                continue
+            if a == "--format":
+                skip_next = True
+                continue
+            if a.startswith("-"):
+                continue
+            cleaned.append(a)
+        sys.stdout.write(_stats_rows(containers, cleaned))
+        return 0
+    if cmd == "inspect":
+        name = args[-1]
+        for item in containers:
+            if item.get("name") == name:
+                sys.stdout.write(_inspect(item))
+                return 0
+        sys.stderr.write(f"Error: No such object: {name}\n")
+        return 1
+    if cmd == "logs":
+        name = args[-1]
+        sys.stdout.write(f"[fake] {name} ready\n")
+        return 0
+
+    sys.stderr.write(f"fake docker: unsupported command {cmd}\n")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

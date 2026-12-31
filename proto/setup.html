@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#071614">
+<title>Galaxy setup</title>
+<style>
+:root{
+  --bg:#071614; --panel:#0d2422; --line:#1f4a45; --ink:#e7f7f3; --muted:#8fb8b1;
+  --accent:#e2b15a; --good:#7dcea0; --bad:#e08a7a; --focus:#f3d7a1;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:
+  radial-gradient(900px 420px at 10% -10%,rgba(226,177,90,.12),transparent 55%),
+  radial-gradient(700px 380px at 100% 0,rgba(80,160,150,.16),transparent 50%),
+  var(--bg);color:var(--ink);font:16px/1.45 "Iowan Old Style","Palatino Linotype",Palatino,serif}
+body{padding:28px 18px 48px}
+main{max-width:920px;margin:0 auto;display:grid;gap:22px}
+header h1{margin:0 0 6px;font-size:2rem;letter-spacing:.02em}
+header p{margin:0;color:var(--muted);max-width:42rem}
+a{color:var(--accent)}
+.grid{display:grid;grid-template-columns:1.1fr .9fr;gap:18px}
+@media (max-width:800px){.grid{grid-template-columns:1fr}}
+section{background:rgba(13,36,34,.92);border:1px solid var(--line);border-radius:18px;padding:18px 18px 16px}
+h2{margin:0 0 12px;font-size:1.15rem}
+label{display:block;margin:12px 0 4px;color:var(--muted);font-size:.92rem}
+input[type=text]{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#081c1a;color:var(--ink);font:15px ui-monospace,Menlo,monospace}
+input[type=text]:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+fieldset{border:0;margin:12px 0 0;padding:0}
+legend{color:var(--muted);font-size:.92rem;margin-bottom:6px}
+.radios{display:flex;gap:16px;flex-wrap:wrap}
+.radios label{display:flex;align-items:center;gap:8px;margin:0;color:var(--ink)}
+.ssh-only[hidden]{display:none}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+button{appearance:none;border:1px solid var(--line);background:#123330;color:var(--ink);border-radius:999px;padding:10px 16px;font:600 14px/1 ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+button.primary{background:var(--accent);border-color:#c9963d;color:#1b1408}
+button.danger{border-color:#7a3d36;color:#f0c2ba}
+#status{min-height:1.4em;margin-top:12px;font:14px ui-sans-serif,system-ui,sans-serif}
+#status.ok{color:var(--good)}#status.bad{color:var(--bad)}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#0a1e1c}
+li small{display:block;color:var(--muted);font:12px ui-monospace,Menlo,monospace;margin-top:3px}
+.empty{color:var(--muted)}
+.hint{color:var(--muted);font-size:.88rem;margin:6px 0 0}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Add your machines</h1>
+    <p>Galaxy discovers running Docker containers. Add one machine at a time, test the connection, then save. This page only works from this computer.</p>
+    <p><a href="/">Open the dashboard</a></p>
+  </header>
+  <div class="grid">
+    <section>
+      <h2 id="form-title">New machine</h2>
+      <form id="machine-form" aria-labelledby="form-title" method="post" action="/api/setup/save">
+        <input type="hidden" name="csrf" id="csrf" value="__SETUP_TOKEN__">
+        <label for="name">Machine name</label>
+        <input id="name" name="name" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-help">
+        <p class="hint" id="name-help">Letters, numbers, dots, underscores, hyphens. Example: workshop</p>
+
+        <fieldset>
+          <legend>Connection</legend>
+          <div class="radios">
+            <label><input type="radio" name="via" value="local" checked> Local Docker</label>
+            <label><input type="radio" name="via" value="ssh"> SSH</label>
+          </div>
+        </fieldset>
+
+        <div class="ssh-only" id="ssh-fields" hidden>
+          <label for="host">Host</label>
+          <input id="host" name="host" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="nas.example">
+          <label for="port">SSH port (optional)</label>
+          <input id="port" name="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="22">
+          <label for="user">SSH user</label>
+          <input id="user" name="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <label for="key">SSH key path</label>
+          <input id="key" name="key" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/home/you/.ssh/id_ed25519">
+          <p class="hint">Galaxy stores the path only. It never reads the key into this page.</p>
+        </div>
+
+        <div class="actions">
+          <button type="button" id="test-btn">Test connection</button>
+          <button type="submit" class="primary">Save machine</button>
+        </div>
+        <p id="status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section>
+      <h2>Saved machines</h2>
+      <ul id="machine-list"></ul>
+      <p class="empty" id="empty-list">No machines saved yet.</p>
+    </section>
+  </div>
+</main>
+<script>
+const token = document.getElementById('csrf').value;
+const form = document.getElementById('machine-form');
+const statusEl = document.getElementById('status');
+const sshFields = document.getElementById('ssh-fields');
+const listEl = document.getElementById('machine-list');
+const emptyEl = document.getElementById('empty-list');
+
+function setStatus(text, ok){
+  statusEl.textContent = text || '';
+  statusEl.className = text ? (ok ? 'ok' : 'bad') : '';
+}
+
+function viaValue(){
+  const picked = form.querySelector('input[name=via]:checked');
+  return picked ? picked.value : 'local';
+}
+
+function syncVia(){
+  const ssh = viaValue() === 'ssh';
+  sshFields.hidden = !ssh;
+  document.getElementById('host').required = ssh;
+  document.getElementById('user').required = ssh;
+  document.getElementById('key').required = ssh;
+}
+
+function payload(){
+  return {
+    name: document.getElementById('name').value.trim(),
+    via: viaValue(),
+    host: document.getElementById('host').value.trim(),
+    port: document.getElementById('port').value.trim(),
+    user: document.getElementById('user').value.trim(),
+    key: document.getElementById('key').value.trim()
+  };
+}
+
+async function api(path, body){
+  const response = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: body ? {
+      'Content-Type': 'application/json',
+      'X-Setup-Token': token
+    } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await response.json();
+  if (!response.ok && data && data.error){
+    throw new Error(data.error);
+  }
+  return data;
+}
+
+function renderMachines(machines){
+  listEl.replaceChildren();
+  emptyEl.hidden = machines.length > 0;
+  for (const machine of machines){
+    const item = document.createElement('li');
+    const text = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = machine.label || machine.id;
+    const meta = document.createElement('small');
+    if (machine.via === 'ssh'){
+      meta.textContent = 'SSH ' + (machine.user ? machine.user + '@' : '') + (machine.host || '') + (machine.port ? ':' + machine.port : '') + (machine.key ? ' · ' + machine.key : '');
+    } else {
+      meta.textContent = 'Local Docker';
+    }
+    text.append(title, meta);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'danger';
+    remove.textContent = 'Remove';
+    remove.addEventListener('click', async () => {
+      try {
+        const data = await api('/api/setup/remove', {name: machine.id});
+        renderMachines(data.machines || []);
+        setStatus('Removed ' + machine.id + '.', true);
+      } catch (err) {
+        setStatus(err.message || 'Could not remove that machine.', false);
+      }
+    });
+    item.append(text, remove);
+    listEl.append(item);
+  }
+}
+
+async function refresh(){
+  const data = await api('/api/setup/machines');
+  renderMachines(data.machines || []);
+}
+
+form.querySelectorAll('input[name=via]').forEach((el) => el.addEventListener('change', syncVia));
+syncVia();
+
+document.getElementById('test-btn').addEventListener('click', async () => {
+  setStatus('Testing connection…', true);
+  try {
+    const data = await api('/api/setup/test', payload());
+    if (data.ok){
+      setStatus(data.message || ('Connected. ' + data.containers + ' running container(s).'), true);
+    } else {
+      setStatus(data.error || 'Connection failed.', false);
+    }
+  } catch (err) {
+    setStatus(err.message || 'Connection failed.', false);
+  }
+});
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  setStatus('Saving…', true);
+  try {
+    const data = await api('/api/setup/save', payload());
+    renderMachines(data.machines || []);
+    form.reset();
+    syncVia();
+    setStatus('Saved ' + payloadName(data) + '. Open the dashboard to see discovered containers.', true);
+  } catch (err) {
+    setStatus(err.message || 'Could not save that machine.', false);
+  }
+});
+
+function payloadName(data){
+  const machines = data.machines || [];
+  return machines.length ? machines[machines.length - 1].id : 'machine';
+}
+
+refresh().catch((err) => setStatus(err.message || 'Could not load saved machines.', false));
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+{
+  "machines": [
+    {
+      "id": "server1",
+      "label": "SERVER1",
+      "host": "192.0.2.10",
+      "docker": {
+        "via": "ssh",
+        "user": "you",
+        "key": "~/.ssh/id_ed25519"
+      }
+    },
+    {
+      "id": "server2",
+      "label": "SERVER2",
+      "host": "192.0.2.11",
+      "docker": {
+        "via": "ssh",
+        "user": "you",
+        "key": "~/.ssh/id_ed25519"
+      }
+    }
+  ],
+  "constellation": {
+    "deps": [
+      ["server1:docs", "server1:proxy", "proxy"]
+    ],
+    "labels": {
+      "server1:docs": "Docs",
+      "server1:proxy": "Proxy"
+    }
+  }
+}

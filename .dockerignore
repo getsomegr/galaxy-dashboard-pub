@@ -1,0 +1,10 @@
+# Deny everything, then allow only the files the image needs.
+# config.json, SSH keys, .env files, and other local secrets stay out of the build context.
+*
+!server.py
+!launch.py
+!setup_wizard.py
+!proto/
+!demo/
+demo/*
+!demo/demo-data.json

@@ -1,0 +1,47 @@
+x-dashboard: &dashboard
+  build: .
+  ports:
+    - "127.0.0.1:8766:8766"
+
+x-configured: &configured
+  <<: *dashboard
+  environment:
+    GALAXY_DEMO: "0"
+  volumes:
+    - type: bind
+      source: ./config.json
+      target: /app/config.json
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  demo:
+    <<: *dashboard
+    environment:
+      GALAXY_DEMO: "1"
+
+  dashboard:
+    <<: *configured
+    profiles: ["configured"]
+
+  dashboard-socket:
+    <<: *configured
+    profiles: ["socket"]
+    group_add:
+      # Compose interpolates profiled services even when inactive, so a
+      # required DOCKER_GID would break default `docker compose up`.
+      - "${DOCKER_GID:-0}"
+    volumes:
+      - type: bind
+        source: ./config.json
+        target: /app/config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      # A :ro bind only stops writes to the socket inode. Docker API access
+      # through that socket is still root-equivalent on the host.
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        read_only: true

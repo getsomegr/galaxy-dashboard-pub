@@ -1,0 +1,4 @@
+# Optional personal denylist for tools/verify_tier1.py.
+# Generic default patterns are always loaded by the static guard.
+# Copy to tools/denylist.local (untracked) or set TIER1_DENYLIST / TIER1_DENYLIST_FILE.
+# One hostname, domain, or name per line. Do not commit real names.

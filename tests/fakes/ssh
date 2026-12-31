@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Fake ssh for scale tests. Maps documentation hosts to fake docker fixtures."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def _hosts() -> dict[str, str]:
+    root = Path(os.environ["GALAXY_FAKE_FIXTURES"])
+    path = root / "hosts.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def main(argv: list[str]) -> int:
+    args = argv[1:]
+    target = ""
+    remote = ""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in {"-o", "-p", "-i"}:
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        if not target:
+            target = arg
+            i += 1
+            continue
+        remote = arg
+        break
+
+    host = target.split("@")[-1]
+    mapping = _hosts()
+    machine_id = mapping.get(host)
+    if not machine_id:
+        sys.stderr.write(f"ssh: Could not resolve hostname {host}\n")
+        return 255
+
+    if not remote.startswith("docker "):
+        sys.stderr.write("fake ssh: expected a docker command\n")
+        return 2
+
+    env = os.environ.copy()
+    env["DOCKER_HOST"] = f"unix:///galaxy-fake/{machine_id}.sock"
+    docker = str(Path(__file__).resolve().parent / "docker")
+    proc = subprocess.run(
+        [docker, *remote.split()[1:]],
+        env=env,
+        check=False,
+    )
+    return proc.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
