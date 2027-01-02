@@ -87,6 +87,123 @@ def _sanitize_error(text: str, fallback: str = "command failed") -> str:
     return fallback
 
 
+DOCKER_SOCKET_PERMISSION = "docker_socket_permission"
+_DOCKER_GROUP_NOTE = (
+    "Membership in the docker group gives that user administrator-equivalent access to the machine."
+)
+
+
+def is_ssh_login_error(text: str) -> bool:
+    """Return True for SSH authentication or key failures, not Docker socket denials."""
+    low = (text or "").lower()
+    if "permission denied (publickey" in low or "permission denied (password" in low:
+        return True
+    if "permission denied (keyboard-interactive" in low:
+        return True
+    if "identity file" in low and ("not accessible" in low or "no such file" in low):
+        return True
+    if "too open" in low or "unprotected private key" in low:
+        return True
+    if "bad permissions" in low and "key" in low:
+        return True
+    return False
+
+
+def is_docker_socket_permission_error(text: str) -> bool:
+    """Return True when Docker itself refused access to the daemon socket."""
+    low = (text or "").lower()
+    if not low or is_ssh_login_error(low):
+        return False
+    if "permission denied" not in low:
+        return False
+    return any(
+        needle in low
+        for needle in (
+            "docker.sock",
+            ".sock",
+            "docker daemon",
+            "docker api",
+            "docker socket",
+            "daemon socket",
+        )
+    ) or ("docker" in low and ("socket" in low or "daemon" in low or " api" in low))
+
+
+def docker_ssh_user(machine: dict[str, Any] | None) -> str:
+    """Return the configured SSH user, or '<user>' when an alias omitted it."""
+    docker_cfg = (machine or {}).get("docker") if isinstance(machine, dict) else None
+    if not isinstance(docker_cfg, dict):
+        return "<user>"
+    user = docker_cfg.get("user")
+    if isinstance(user, str):
+        user = user.strip()
+        if user and USER_RE.match(user):
+            return user
+    return "<user>"
+
+
+def docker_permission_info(
+    machine: dict[str, Any] | None,
+    *,
+    surface: str = "dashboard",
+) -> dict[str, str]:
+    """Build the plain-English Docker socket permission fix for setup or the dashboard."""
+    machine = machine if isinstance(machine, dict) else {}
+    docker_cfg = machine.get("docker") if isinstance(machine.get("docker"), dict) else {}
+    via = str(docker_cfg.get("via") or "local")
+    label = str(machine.get("label") or machine.get("id") or "this machine")
+
+    if via != "ssh":
+        message = (
+            "Permission denied on the Docker socket. Galaxy can't access Docker on this computer. "
+            "Give the account running Galaxy access to Docker, then restart Galaxy. "
+            "If Galaxy runs in Docker Compose, start it with the socket profile and set DOCKER_GID. "
+            "Membership in the docker group gives that account administrator-equivalent access to this computer."
+        )
+        return {
+            "code": DOCKER_SOCKET_PERMISSION,
+            "message": message,
+            "command": "",
+            "next_step": "Restart Galaxy after the account running it can use Docker.",
+        }
+
+    user = docker_ssh_user(machine)
+    command = f"sudo usermod -aG docker {user}"
+    alias_note = ""
+    if user == "<user>":
+        alias_note = " Use the remote user defined by this SSH alias; Galaxy will not guess a username."
+    if surface == "setup":
+        retry = "Then click Test connection again."
+    else:
+        retry = "Then click RETRY NOW, or wait for Galaxy to reconnect."
+    message = (
+        f"Permission denied on the Docker socket. That SSH user cannot talk to Docker on {label} yet.{alias_note} "
+        f"On that machine, add the SSH user to the docker group:\n\n"
+        f"{command}\n\n"
+        f"Log out and back in so the new group takes effect. {retry} "
+        f"{_DOCKER_GROUP_NOTE}"
+    )
+    return {
+        "code": DOCKER_SOCKET_PERMISSION,
+        "message": message,
+        "command": command,
+        "next_step": retry,
+    }
+
+
+def explain_docker_error(
+    machine: dict[str, Any] | None,
+    raw: str,
+    *,
+    surface: str = "dashboard",
+) -> tuple[str, dict[str, str] | None]:
+    """Translate Docker socket permission errors; leave every other error unchanged."""
+    if is_docker_socket_permission_error(raw):
+        info = docker_permission_info(machine, surface=surface)
+        return info["message"], info
+    return raw, None
+
+
 def load_config(path: str | Path) -> list[dict[str, Any]]:
     """Load and validate config.json machine entries."""
     cfg_path = Path(path)
@@ -699,15 +816,19 @@ class DashboardService:
             ssh_connect_timeout=self.ssh_connect_timeout,
         )
         if not ok:
-            return {
+            error, info = explain_docker_error(machine, err)
+            payload = {
                 "ok": True,
                 "online": False,
                 "machine": meta,
                 "apps": [],
                 "containers": [],
-                "error": err,
+                "error": error,
                 "ts": time.time(),
             }
+            if info:
+                payload["error_info"] = info
+            return payload
 
         try:
             rows = parse_json_lines(stdout)
@@ -723,9 +844,11 @@ class DashboardService:
             }
 
         containers = [normalize_ps_row(r) for r in rows]
+        warning = ""
+        warning_info: dict[str, str] | None = None
         if containers:
             stats_timeout = min(machine.get("timeout", self.cmd_timeout), 4.0)
-            s_ok, s_out, _ = _run_json_docker(
+            s_ok, s_out, s_err = _run_json_docker(
                 machine,
                 ["stats", "--no-stream"],
                 timeout=stats_timeout,
@@ -737,9 +860,11 @@ class DashboardService:
                     _merge_stats(containers, parse_json_lines(s_out))
                 except json.JSONDecodeError:
                     pass
+            elif is_docker_socket_permission_error(s_err):
+                warning, warning_info = explain_docker_error(machine, s_err)
 
         apps = group_containers_by_compose(containers)
-        return {
+        payload = {
             "ok": True,
             "online": True,
             "machine": meta,
@@ -747,6 +872,11 @@ class DashboardService:
             "containers": containers,
             "ts": time.time(),
         }
+        if warning:
+            payload["warning"] = warning
+            if warning_info:
+                payload["warning_info"] = warning_info
+        return payload
 
     def get_container_detail(self, machine_id: str, name: str) -> tuple[int, dict[str, Any]]:
         with self._machines_lock:
@@ -775,7 +905,11 @@ class DashboardService:
             low = err.lower()
             if "no such object" in low or "no such container" in low:
                 return HTTPStatus.NOT_FOUND, {"ok": False, "error": "container not found"}
-            return HTTPStatus.BAD_GATEWAY, {"ok": False, "error": err}
+            error, info = explain_docker_error(machine, err)
+            payload: dict[str, Any] = {"ok": False, "error": error}
+            if info:
+                payload["error_info"] = info
+            return HTTPStatus.BAD_GATEWAY, payload
 
         try:
             data = json.loads(stdout)
@@ -811,7 +945,7 @@ class DashboardService:
         }
 
         stats_timeout = min(machine.get("timeout", self.cmd_timeout), 4.0)
-        s_ok, s_out, _ = _run_json_docker(
+        s_ok, s_out, s_err = _run_json_docker(
             machine,
             ["stats", "--no-stream", name],
             timeout=stats_timeout,
@@ -833,6 +967,11 @@ class DashboardService:
                         detail["net_io"] = str(st["NetIO"]).strip()
             except json.JSONDecodeError:
                 pass
+        elif is_docker_socket_permission_error(s_err):
+            warning, warning_info = explain_docker_error(machine, s_err)
+            detail["warning"] = warning
+            if warning_info:
+                detail["warning_info"] = warning_info
 
         l_ok, l_out, l_err = run_docker(
             machine,
@@ -851,6 +990,11 @@ class DashboardService:
             if len(encoded) > MAX_LOG_BYTES:
                 encoded = encoded[-MAX_LOG_BYTES:]
             detail["logs"] = encoded.decode("utf-8", errors="replace")
+        elif is_docker_socket_permission_error(l_err) and "warning" not in detail:
+            warning, warning_info = explain_docker_error(machine, l_err)
+            detail["warning"] = warning
+            if warning_info:
+                detail["warning_info"] = warning_info
 
         return HTTPStatus.OK, detail
 

@@ -130,7 +130,7 @@ a.chip{color:#8fe9da;border-color:rgba(94,234,212,.5);padding:11px 12px;text-dec
 .logs i{display:inline-block;width:7px;height:12px;background:#5eead4;vertical-align:-2px;animation:blink 1s infinite}
 canvas.spark{display:block;width:100%;height:46px;margin-top:6px}
 .note{font:500 11px/1.5 "JetBrains Mono",ui-monospace,monospace;color:#6aa59d;margin:6px 0}
-.err{border:1px solid rgba(255,90,100,.45);background:rgba(80,10,20,.35);color:#ffb3b8;border-radius:11px;padding:10px 12px;font:500 12px/1.5 "JetBrains Mono",ui-monospace,monospace;margin-bottom:12px}
+.err{border:1px solid rgba(255,90,100,.45);background:rgba(80,10,20,.35);color:#ffb3b8;border-radius:11px;padding:10px 12px;font:500 12px/1.5 "JetBrains Mono",ui-monospace,monospace;margin-bottom:12px;white-space:pre-wrap}
 .err button,.btn{margin-top:8px;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid rgba(94,234,212,.5);background:rgba(10,50,48,.7);color:#bffcef;font:700 12px "JetBrains Mono",ui-monospace,monospace;letter-spacing:.08em;cursor:pointer}
 .shim{height:48px;border-radius:11px;margin-bottom:7px;background:linear-gradient(90deg,rgba(10,40,40,.4),rgba(40,110,104,.35),rgba(10,40,40,.4));background-size:200% 100%;animation:shim 1.4s linear infinite}
 @keyframes shim{to{background-position:-200% 0}}
@@ -544,7 +544,7 @@ function initMachines(list){
   COLS[k]=(typeof item.color==='string'&&/^#[0-9a-fA-F]{6}$/.test(item.color))?item.color:MACHINE_COLS[i%MACHINE_COLS.length];
   SUNR[k]=MACHINE_SUNR[i%MACHINE_SUNR.length];
   if(!glyphStr(ICON[k]))ICON[k]=MACHINE_ICONS[i%MACHINE_ICONS.length]||GENERIC_ICON;
-  MACH[k]={k,st:'idle',err:'',map:new Map(),order:[],loadedOnce:false,inflight:false,inventory:'',hist:[],t:0};
+  MACH[k]={k,st:'idle',err:'',errInfo:null,warn:'',warnInfo:null,map:new Map(),order:[],loadedOnce:false,inflight:false,inventory:'',hist:[],t:0};
   SYS[k]={k,i,fx:0,fy:0,sun:SUNR[k],rings:[],ringRot:[],ringSp:[],outer:92,p:0,e:0,pdir:1,pw:0,fa:0,dock:0,hov:0,sx:0,sy:0,ss:1,alpha:0,tr:[],ph:i*1.7,spin:0};
   ARMP.push(Array.from({length:12},()=>({u:R1(),sp:.08+R1()*.1,sz:.6+R1()*.9,o:(R1()-.5)*14})));
  });
@@ -586,9 +586,9 @@ async function pollMachine(k){
  try{
   const r=await fetch(apiUrl(k),{cache:'no-store'});let d=null;try{d=await r.json();}catch(e){}
   if(!r.ok||!d||!d.ok)throw new Error((d&&d.error)||('http '+r.status));
-  if(d.online===false){ingest(k,{apps:[]});m.st='err';m.err=String(d.error||'offline');m.staleErr=m.loadedOnce;}
-  else{ingest(k,d);netSample(k,d);m.st='ok';m.err='';m.staleErr=false;m.loadedOnce=true;m.t=Date.now();}
- }catch(e){m.err=String(e.message||e);m.st=m.loadedOnce?'ok':'err';m.staleErr=m.loadedOnce;}
+  if(d.online===false){ingest(k,{apps:[]});m.st='err';m.err=String(d.error||'offline');m.errInfo=d.error_info||null;m.warn='';m.warnInfo=null;m.staleErr=m.loadedOnce;}
+  else{ingest(k,d);netSample(k,d);m.st='ok';m.err='';m.errInfo=null;m.warn=String(d.warning||'');m.warnInfo=d.warning_info||null;m.staleErr=false;m.loadedOnce=true;m.t=Date.now();}
+ }catch(e){m.err=String(e.message||e);m.errInfo=null;m.st=m.loadedOnce?'ok':'err';m.staleErr=m.loadedOnce;}
  finally{m.inflight=false;panelDirty=true;dirty=true;}
 }
 function pollAll(){if(document.hidden)return;MK.forEach(pollMachine);}
@@ -1450,7 +1450,7 @@ function hover(){
 }
 function sysSub(k){
  const m=MACH[k];
- if(m.st==='err')return 'UNREACHABLE';
+ if(m.st==='err')return (m.errInfo&&m.errInfo.code==='docker_socket_permission')?'DOCKER ACCESS':'UNREACHABLE';
  if(m.st==='idle'||(m.st==='loading'&&!m.loadedOnce)){const d='...'.slice(0,1+Math.floor(T*2.5)%3);return 'LOADING'+d;}
  const n=sysCount(k);return n+(n===1?' APP':' APPS');
 }
@@ -1879,7 +1879,7 @@ function draw(){
 
 /* ---------- panel ---------- */
 let selMember='',panelKey='',tall=false,portsOpen=false;
-const DET={d:null,gen:0,inflight:false,timer:0,err:'',loaded:false,logs:'',typed:'',len:0};
+const DET={d:null,gen:0,inflight:false,timer:0,err:'',errInfo:null,warn:'',warnInfo:null,loaded:false,logs:'',typed:'',len:0};
 function prepareLogs(t,name){
  let s=String(t||'').replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
  s=s.replace(/([?&]?(?:access_token|refresh_token|token|api_key|apikey|key|password|secret|code)=)([^\s&"']+)/gi,'$1[redacted]');
@@ -1887,26 +1887,29 @@ function prepareLogs(t,name){
  if(/mosquitto/i.test(name||''))s=s.replace(/(^|\n)(\d{10})(?=:)/g,(m,a,sec)=>{const d=new Date(Number(sec)*1000);return Number.isNaN(d.getTime())?m:a+d.toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});});
  return s;
 }
-function stopDetail(){clearInterval(DET.timer);DET.timer=0;DET.gen++;DET.d=null;DET.loaded=false;DET.err='';DET.logs='';DET.typed='';DET.len=0;DET.inflight=false;}
+function stopDetail(){clearInterval(DET.timer);DET.timer=0;DET.gen++;DET.d=null;DET.loaded=false;DET.err='';DET.errInfo=null;DET.warn='';DET.warnInfo=null;DET.logs='';DET.typed='';DET.len=0;DET.inflight=false;}
 function ensureDetailPoll(){if(!DET.timer)DET.timer=setInterval(()=>{if(appSel&&!document.hidden)detLoad(appSel,selMember,true);},5000);}
 async function detLoad(a,name,quiet){
  if(!a||!name)return;
  if(quiet&&DET.inflight)return;
  const gen=quiet?DET.gen:++DET.gen;
- if(!quiet){DET.d=null;DET.loaded=false;DET.err='';DET.logs='';DET.typed='';DET.len=0;panelDirty=true;}
+ if(!quiet){DET.d=null;DET.loaded=false;DET.err='';DET.errInfo=null;DET.warn='';DET.warnInfo=null;DET.logs='';DET.typed='';DET.len=0;panelDirty=true;}
  DET.inflight=true;
  try{
   const r=await fetch('/api/machine/'+encodeURIComponent(a.k)+'/service/'+encodeURIComponent(name),{cache:'no-store'});
   let d=null;try{d=await r.json();}catch(e){}
   if(gen!==DET.gen||appSel!==a||selMember!==name)return;
-  if(!r.ok||!d||!d.ok)throw new Error((d&&d.error)||('http '+r.status));
-  DET.d=d;DET.loaded=true;DET.err='';
+  if(!r.ok||!d||!d.ok){const fail=new Error((d&&d.error)||('http '+r.status));fail.info=d&&d.error_info;throw fail;}
+  DET.d=d;DET.loaded=true;DET.err='';DET.errInfo=null;DET.warn=String(d.warning||'');DET.warnInfo=d.warning_info||null;
   const c=cpuNum(d.cpu);if(Number.isFinite(c))pushHist(a.hist.cpu,name,c);
   const mp=parseFloat(d.mem_perc);if(Number.isFinite(mp))pushHist(a.hist.mem,name,mp);
   setLogs(prepareLogs(d.logs||'',name));
  }catch(e){
   if(gen!==DET.gen||appSel!==a||selMember!==name)return;
-  if(!quiet||!DET.loaded)DET.err=a.k+' unreachable — '+String(e.message||e);
+  if(!quiet||!DET.loaded){
+   DET.errInfo=e.info||null;
+   DET.err=(DET.errInfo&&DET.errInfo.code==='docker_socket_permission')?String(e.message||e):(a.k+' unreachable — '+String(e.message||e));
+  }
  }finally{if(gen===DET.gen)DET.inflight=false;panelDirty=true;}
 }
 function setLogs(text){
@@ -1951,8 +1954,8 @@ function fillGalaxy(){
  for(const k of MK){const m=MACH[k];const n=sysCount(k);
   const kind=m.st==='ok'?'ok':m.st==='err'?'bad':'load';
   const d=F('gd:'+k);if(d)d.className='dot '+kind;
-  if(m.st==='ok'){on++;apps+=n;const hs=m.hostStats;const via=MVIA[k]?'containers via '+MVIA[k].toUpperCase():'docker discovery';const sum=hs&&typeof hs.cpu_pct==='number'?('CPU '+hs.cpu_pct.toFixed(1)+'% · MEM '+(typeof hs.mem_pct==='number'?hs.mem_pct.toFixed(1)+'%':'?')+' · GPU '+(typeof hs.gpu_pct==='number'?hs.gpu_pct.toFixed(1)+'%':'unknown')):via;setF('gs:'+k,sum);setF('gv:'+k,n+(n===1?' app':' apps'));}
-  else if(m.st==='err'){setF('gs:'+k,m.err.slice(0,60));setF('gv:'+k,'ERROR');}
+  if(m.st==='ok'){on++;apps+=n;const hs=m.hostStats;const via=MVIA[k]?'containers via '+MVIA[k].toUpperCase():'docker discovery';const sum=m.warn?'Docker permission needed — open for fix':(hs&&typeof hs.cpu_pct==='number'?('CPU '+hs.cpu_pct.toFixed(1)+'% · MEM '+(typeof hs.mem_pct==='number'?hs.mem_pct.toFixed(1)+'%':'?')+' · GPU '+(typeof hs.gpu_pct==='number'?hs.gpu_pct.toFixed(1)+'%':'unknown')):via);setF('gs:'+k,sum);setF('gv:'+k,n+(n===1?' app':' apps'));}
+  else if(m.st==='err'){const dockerFix=m.errInfo&&m.errInfo.code==='docker_socket_permission';setF('gs:'+k,dockerFix?'Docker permission needed — open for fix':m.err.slice(0,60));setF('gv:'+k,'ERROR');}
   else{loading=true;setF('gs:'+k,'loading…');setF('gv:'+k,'…');}
  }
  setF('gon',on+' / '+MK.length);setF('gonsub',loading?'still loading…':'active machines');setF('gapps',loading&&!apps?'…':String(apps));setF('gappsub','from the live APIs');
@@ -1962,6 +1965,7 @@ function structMachine(k){
  const m=MACH[k],s=SYS[k];
  let h='<div class="ph">'+machineIcon(k)+'<div><h2>'+esc(MLABEL[k])+'</h2><div class="sub" data-f="msub"></div></div><span class="pill" data-f="pill"><i></i><b data-f="pillt"></b></span></div>';
  if(m.st==='err'||m.staleErr)h+='<div class="err" data-f="merr"></div>';
+ else if(m.warn)h+='<div class="err" data-f="mwarn"></div>';
  h+='<div class="cards" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="card"><div class="k">HOST CPU</div><div class="num" data-f="hcpu" style="font-size:20px">—</div><div class="sub" data-f="hcpus"></div></div><div class="card"><div class="k">HOST MEM</div><div class="num" data-f="hmem" style="font-size:20px">—</div><div class="sub" data-f="hmems"></div></div><div class="card"><div class="k">HOST GPU</div><div class="num" data-f="hgpu" style="font-size:20px">—</div><div class="sub" data-f="hgpus"></div></div></div>';
  h+='<div class="cards"><div class="card"><div class="k">CPU · ALL CONTAINERS</div><div class="num" data-f="c1">—</div><div class="sub" data-f="c1s"></div></div><div class="card"><div class="k">MEMORY · ALL CONTAINERS</div><div class="num" data-f="c2">—</div><div class="sub" data-f="c2s"></div></div></div><canvas class="spark" id="spk-m"></canvas>';
  h+='<div class="sec">APPS</div>';
@@ -1977,12 +1981,14 @@ function structMachine(k){
 function fillMachine(k){
  const m=MACH[k],s=SYS[k];
  const p=F('pill'),n=sysCount(k);
+ const dockerFix=m.errInfo&&m.errInfo.code==='docker_socket_permission';
  const kind=m.st==='ok'?'ok':m.st==='err'?'bad':'start';
  if(p)p.className='pill '+(m.st==='ok'?'':m.st==='err'?'bad':'start');
- setF('pillt',m.st==='ok'?'ONLINE':m.st==='err'?'UNREACHABLE':'LOADING');
+ setF('pillt',m.st==='ok'?'ONLINE':m.st==='err'?(dockerFix?'DOCKER ACCESS':'UNREACHABLE'):'LOADING');
  const viaTag=MVIA[k]?'DOCKER VIA '+MVIA[k].toUpperCase():'DOCKER';
- setF('msub',m.st==='ok'?n+(n===1?' APP':' APPS')+' · '+viaTag:'WAITING FOR THE API');
- const e=F('merr');if(e){const msg=m.err||'';e.innerHTML=esc(msg?(m.staleErr&&m.loadedOnce?'Last refresh failed — showing the previous data. ':'')+MLABEL[k]+' unreachable — '+msg:'')+'<br><button type="button" id="retry">RETRY NOW</button>';}
+ setF('msub',m.st==='ok'?n+(n===1?' APP':' APPS')+' · '+viaTag:(dockerFix?'DOCKER PERMISSION NEEDED':'WAITING FOR THE API'));
+ const e=F('merr');if(e){const msg=m.err||'';const dockerFix=m.errInfo&&m.errInfo.code==='docker_socket_permission';const prefix=dockerFix?'':(m.staleErr&&m.loadedOnce?'Last refresh failed — showing the previous data. ':'')+MLABEL[k]+' unreachable — ';e.innerHTML=esc(msg?prefix+msg:'')+'<br><button type="button" id="retry">RETRY NOW</button>';}
+ const w=F('mwarn');if(w)w.innerHTML=esc(m.warn||'')+(m.warn?'<br><button type="button" id="retry">RETRY NOW</button>':'');
  const hs=m.hostStats;
  if(hs){
   if(typeof hs.cpu_pct==='number'){numSet(F('hcpu'),hs.cpu_pct.toFixed(1)+'%');setF('hcpus','real-time');}else{setF('hcpu','unknown');setF('hcpus','no probe');}
@@ -2009,6 +2015,7 @@ function structApp(a){
  let h='<div class="ph">'+glyphHTML(a.icon)+'<div><h2>'+esc(a.label)+'</h2><div class="sub" data-f="asub"></div></div><span class="pill" data-f="pill"><i></i><b data-f="pillt"></b></span></div>';
  h+=openBtnHTML(a);
  h+=linksHTML(a);
+ h+='<div class="err" data-f="awarn" style="display:none"></div>';
  h+='<button type="button" class="morebtn" id="morebtn">MORE · STATS, STACK, LOGS ▾</button><div class="adetails">';
  h+='<div class="err" data-f="aerr" style="display:none"></div>';
  const hasStats=members.some(m=>m.cpu!=null);
@@ -2045,6 +2052,7 @@ function fillApp(a){
  const p=F('pill');if(p)p.className='pill '+kind;setF('pillt',String(word).toUpperCase());
  setF('asub',(src.image||m.image||a.cat||'').toUpperCase().slice(0,60)+(a.cat&&(src.image||m.image)?' · '+a.cat.toUpperCase():''));
  const ae=F('aerr');if(ae){if(DET.err){ae.style.display='block';ae.textContent=DET.err;}else ae.style.display='none';}
+ const aw=F('awarn');if(aw){const warn=DET.warn||(MACH[a.k]&&MACH[a.k].warn)||'';if(warn&&!DET.err){aw.style.display='block';aw.textContent=warn;}else aw.style.display='none';}
  if(F('cpu')){
   numSet(F('cpu'),src.cpu||'');const c=parseFloat(src.cpu);const cb=F('cpubar');if(cb)cb.style.width=(Number.isFinite(c)&&c>0?Math.max(2,Math.min(100,c)):0)+'%';
   const sp=splitMem(src.mem);numSet(F('mem'),sp.used||'');setF('memhost',sp.host?'of '+sp.host+' host':'');
@@ -2138,7 +2146,7 @@ function chipText(){
   return{t:'GALAXY · '+on+'/'+MK.length+' ONLINE · '+apps+' APPS',k:'ok'};}
  if(S.level===2){const k=S.focus,m=MACH[k];
   if(!m)return null;
-  if(m.st!=='ok')return{t:MLABEL[k]+' · '+(m.st==='err'?'UNREACHABLE':'LOADING…'),k:m.st==='err'?'bad':'load'};
+  if(m.st!=='ok'){const dockerFix=m.errInfo&&m.errInfo.code==='docker_socket_permission';return{t:MLABEL[k]+' · '+(m.st==='err'?(dockerFix?'DOCKER ACCESS':'UNREACHABLE'):'LOADING…'),k:m.st==='err'?'bad':'load'};}
   const list=m.order,bad=list.filter(a=>a.kind==='bad').length;
   return{t:MLABEL[k]+' · '+(list.length-bad)+'/'+list.length+(bad?' · '+bad+' DOWN':''),k:bad?'bad':'ok'};}
  return null;

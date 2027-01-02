@@ -263,7 +263,7 @@ def count_containers(stdout: str) -> int:
     return len(lines)
 
 
-def friendly_error(via: str, raw: str) -> str:
+def friendly_error(via: str, raw: str, machine: dict[str, Any] | None = None) -> str:
     """Map Docker/SSH failures to a short plain-English sentence."""
     text = (raw or "").strip()
     low = text.lower()
@@ -278,6 +278,15 @@ def friendly_error(via: str, raw: str) -> str:
         return "SSH key file has bad permissions; use mode 600."
     if "permission denied (publickey" in low or "permission denied (publickey,password" in low:
         return "SSH authentication failed. Check the user and key path."
+    if server.is_docker_socket_permission_error(text) or (
+        via == "local" and "permission denied" in low
+    ):
+        probe = machine if isinstance(machine, dict) else {"docker": {"via": via}}
+        if "docker" not in probe or not isinstance(probe.get("docker"), dict):
+            probe = {**probe, "docker": {"via": via}}
+        elif probe["docker"].get("via") not in ("local", "ssh"):
+            probe = {**probe, "docker": {**probe["docker"], "via": via}}
+        return server.docker_permission_info(probe, surface="setup")["message"]
     if "permission denied" in low and via == "ssh" and "docker" not in low:
         return "SSH authentication failed. Check the user and key path."
     if "docker not found" in low or "docker: not found" in low or (
@@ -285,8 +294,6 @@ def friendly_error(via: str, raw: str) -> str:
     ):
         where = "on this computer" if via == "local" else "on the remote machine"
         return f"Docker is not installed {where}."
-    if "permission denied" in low and ("docker" in low or "daemon" in low or via == "local"):
-        return "Permission denied on the Docker socket. The Galaxy process needs access to Docker."
     if any(
         needle in low
         for needle in (
@@ -316,7 +323,7 @@ def test_connection(machine: dict[str, Any]) -> dict[str, Any]:
     via = machine.get("docker", {}).get("via", "local")
     ok, stdout, err = server.run_docker(machine, ["ps"])
     if not ok:
-        return {"ok": False, "error": friendly_error(via, err), "containers": 0}
+        return {"ok": False, "error": friendly_error(via, err, machine), "containers": 0}
     return {
         "ok": True,
         "containers": count_containers(stdout),
