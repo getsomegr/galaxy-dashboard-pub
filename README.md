@@ -42,6 +42,25 @@ Point Galaxy at machines you control. Discovery talks to Docker in one of two wa
 
 You need Python 3.10 or newer for this path. The account that starts Galaxy must be able to run `docker ps`. For SSH machines, the SSH client must be installed here, and the remote account must be able to run Docker with a key that works without a password prompt.
 
+Start configured mode from the repository root. No config file is needed to get started:
+
+```sh
+GALAXY_DEMO=0 python3 launch.py
+```
+
+On the **same computer running Galaxy**, open [http://127.0.0.1:8766/setup](http://127.0.0.1:8766/setup).
+
+1. Add a machine or choose local Docker.
+2. Test the connection.
+3. Save the machine. The wizard writes `config.json` for you (mode `600`) and applies the configuration.
+4. Open [http://127.0.0.1:8766](http://127.0.0.1:8766) and click the black hole. Running containers on each reachable machine should appear.
+
+Setup is localhost-only and works with the Python launch, not Docker Compose (Compose bridges requests through a non-loopback IP and mounts `config.json` read-only). If a forwarded connection appears non-local to Galaxy and receives a 403, the safety check is working as intended. Use the setup page directly on the computer running Galaxy rather than weakening the restriction. Key contents are never shown.
+
+If `config.json` is missing, configured mode starts with zero machines so you can add them in the wizard. If an existing file is unreadable, malformed, or has an invalid machine entry, startup prints a configuration error.
+
+### Advanced: edit the configuration by hand
+
 Copy the example config and edit the copy. `config.json` is gitignored.
 
 ```sh
@@ -75,17 +94,7 @@ The remote SSH user needs Docker socket access, for example membership in the `d
 
 Do not run `config.example.json` unchanged. It points at documentation addresses and a placeholder SSH user.
 
-Start configured mode from the repository root:
-
-```sh
-GALAXY_DEMO=0 python3 launch.py
-```
-
-Open [http://localhost:8766](http://localhost:8766) and click the black hole. Each running container on each reachable machine should appear.
-
-The server checks `config.json` at startup and prints a plain error if an existing file is unreadable, malformed, or has an invalid machine entry. If `config.json` is missing, the server still starts with 0 machines configured so you can add them in `/setup`.
-
-Prefer not to hand-edit JSON? Start the Python server (`GALAXY_DEMO=0 python3 launch.py`) and open [http://localhost:8766/setup](http://localhost:8766/setup): add a machine or pick local Docker, test the connection, and the wizard writes `config.json` for you (mode `600`). Setup only works from the machine Galaxy runs on via the Python launch — not under Docker Compose (Compose bridges requests through a non-loopback IP and mounts `config.json` read-only). Key contents are never shown.
+Once you've saved the config, start the Python server with the command above and open the dashboard. See [Compose with a real config](#compose-with-a-real-config) for the advanced containerized setup.
 
 ## Safety
 
