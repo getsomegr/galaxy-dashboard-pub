@@ -63,10 +63,14 @@ body.mob #soundPanel .grab i{width:44px;height:5px;border-radius:3px;background:
 
 #simbtn{right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));border-color:rgba(255,90,100,.5);color:#ffb3b8;font-size:11px}
 body.simon.lv1 #simbtn,body.simon.lv2 #simbtn,body.simon.lv3 #simbtn{display:inline-flex}
-#crumb{position:absolute;left:max(18px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));height:44px;display:none;align-items:center;font:600 12px "JetBrains Mono",ui-monospace,Menlo,monospace;letter-spacing:.1em;color:#7fb5ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 260px)}
+#crumb{position:absolute;left:max(18px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));height:44px;display:none;align-items:center;font:600 12px "JetBrains Mono",ui-monospace,Menlo,monospace;letter-spacing:.1em;color:#7fb5ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 260px);pointer-events:auto}
 body.lv1 #crumb,body.lv2 #crumb,body.lv3 #crumb{display:flex}
 #crumb{gap:9px}#crumb i{font-style:normal;color:#3f726b}
 #crumb b{color:#bffcef;font-weight:700}
+#crumb .hostback,.hostback{appearance:none;background:none;border:0;padding:0;margin:0;color:#bffcef;font:inherit;letter-spacing:inherit;cursor:pointer}
+#crumb .hostback:hover,.hostback:hover{text-decoration:underline}
+#crumb .hostback:focus-visible,.hostback:focus-visible{outline:2px solid #5eead4;outline-offset:2px}
+.hostback.panelback{display:inline-flex;align-items:center;gap:6px;min-height:32px;margin:0 0 10px;font:700 12px "JetBrains Mono",ui-monospace,Menlo,monospace;letter-spacing:.08em}
 #hint{position:fixed;left:0;right:0;z-index:15;text-align:center;font:700 13px "JetBrains Mono",ui-monospace,Menlo,monospace;letter-spacing:.28em;color:#8fe9da;pointer-events:none;transition:opacity .6s;opacity:0}
 #hint small{display:block;margin-top:8px;letter-spacing:.14em;font-weight:500;color:#5b8f89;font-size:11px}
 body.lv0 #hint.on{opacity:1;animation:hintp 2.4s ease-in-out infinite}
@@ -925,8 +929,13 @@ galaxyFx.on((name,detail)=>{
 function setCap(t,ms){const c=$('#cap');c.textContent=t||'';c.classList.toggle('on',!!t);clearTimeout(setCap.t);if(t&&ms)setCap.t=setTimeout(()=>c.classList.remove('on'),ms);}
 function openAll(){if(S.open)return;resetArrivals();S.open=true;S.openT=T;S.flare=1;fxWake();syncLevel();}
 function collapseAll(){if(!S.open)return;resetArrivals();S.focus=null;appSel=null;stopDetail();S.open=false;S.openT=T;fxCollapse();syncLevel();}
+function backToHost(){
+ if(!S.open||!S.focus)return;
+ if(appSel){appSel=null;stopDetail();}
+ syncLevel();
+}
 function focusSys(k){
- if(!S.open||!MACH[k])return;if(S.focus===k){if(appSel){appSel=null;stopDetail();syncLevel();}return;}
+ if(!S.open||!MACH[k])return;if(S.focus===k){if(appSel)backToHost();return;}
  const prev=S.focus;let kn=!!prev&&prev!==k;
  if(evHold()){if(EV.mode==='switch'){kn=false;if(EV.k===k)evCancel();}else evCancel();}
  appSel=null;stopDetail();resetArrivals();for(const a of MACH[k].order)a.dustUntil=0;S.focus=k;S.flare=Math.max(S.flare,.6);
@@ -1061,7 +1070,7 @@ function syncLevel(){
  const lv=appSel?3:S.focus?2:S.open?1:0;S.level=lv;
  document.body.classList.remove('lv0','lv1','lv2','lv3');document.body.classList.add('lv'+lv);
  const cr=$('#crumb');let h='<b>GALAXY</b>';
- if(S.focus)h+='<i>›</i>'+(appSel?MLABEL[S.focus]:'<b>'+MLABEL[S.focus]+'</b>');
+ if(S.focus)h+='<i>›</i>'+(appSel?'<button type="button" class="hostback" data-host-back aria-label="Back to '+esc(MLABEL[S.focus])+'">'+esc(MLABEL[S.focus])+'</button>':'<b>'+esc(MLABEL[S.focus])+'</b>');
  if(appSel)h+='<i>›</i><b>'+esc(appSel.label.toUpperCase())+'</b>';
  cr.innerHTML=h;
  $('#hint').classList.toggle('on',lv===0);
@@ -1431,6 +1440,15 @@ function hitTest(x,y){
    const hr=S.focus===k?s.sun*s.ss*.5:Math.max(s.sun*s.ss*.62,(s.dock>.5?0:(s.outer-30)*s.ss*.55),28/VS);
    if(d<hr&&d<bd){bd=d;best=k;}}
   if(best)return{t:'sys',k:best};
+ }
+ if(S.level>=2&&S.focus&&appSel){
+  const s=SYS[S.focus];
+  if(s&&s.p>=.8){
+   const sc=s.ss*(s.sz||1),sz=s.sun*sc*lerp(1.3,.92,s.fa||0),big=s.dock<.5;
+   const fz=L.port?(big?17:13):(big?18:12);
+   const ly=s.sy+sz*.5+fz*1.05+4,halfW=Math.max(22,(MLABEL[S.focus]||'').length*fz*.42);
+   if(Math.abs(x-s.sx)<=halfW&&y>=ly-fz&&y<=ly+fz*.9)return{t:'sys',k:S.focus};
+  }
  }
  if(S.b&&Math.hypot(x-S.b.x,y-S.b.y)<S.bR*(S.level===0?2.4:1.3))return{t:'bh'};
  return{t:'none'};
@@ -2006,7 +2024,8 @@ function fillMachine(k){
 }
 function structApp(a){
  const raw=a.raw,members=raw.members||[],multi=members.length>1;
- let h='<div class="ph">'+glyphHTML(a.icon)+'<div><h2>'+esc(a.label)+'</h2><div class="sub" data-f="asub"></div></div><span class="pill" data-f="pill"><i></i><b data-f="pillt"></b></span></div>';
+ let h='<button type="button" class="hostback panelback" data-host-back>← '+esc(MLABEL[a.k]||'')+'</button>';
+ h+='<div class="ph">'+glyphHTML(a.icon)+'<div><h2>'+esc(a.label)+'</h2><div class="sub" data-f="asub"></div></div><span class="pill" data-f="pill"><i></i><b data-f="pillt"></b></span></div>';
  h+=openBtnHTML(a);
  h+=linksHTML(a);
  h+='<button type="button" class="morebtn" id="morebtn">MORE · STATS, STACK, LOGS ▾</button><div class="adetails">';
@@ -2118,6 +2137,7 @@ pbody.addEventListener('click',ev=>{
   fxPortal(app,portal);
  }
  if(t.closest('a'))return;
+ const hb=t.closest('[data-host-back]');if(hb){backToHost();return;}
  const rb=t.closest('#retry');if(rb){pollMachine(S.focus);return;}
  if(t.closest('#morebtn')){setTall(!tall);return;}
  if(t.closest('#moreports')){portsOpen=!portsOpen;const pe=F('ports');if(pe)pe.dataset.sig='';panelDirty=true;return;}
@@ -2162,9 +2182,15 @@ function clickAt(x,y){
  if(S.level===0){if(h.t==='bh')openAll();return;}
  if(S.level===1){if(h.t==='sys')focusSys(h.k);else back();return;}
  if(h.t==='app'){if(appSel!==h.a)selectApp(h.a);return;}
- if(h.t==='sys'){if(h.k!==S.focus)focusSys(h.k);return;}
+ if(h.t==='sys'){if(h.k!==S.focus)focusSys(h.k);else if(appSel)backToHost();return;}
  back();
 }
+$('#crumb').addEventListener('click',ev=>{
+ const b=ev.target.closest('[data-host-back]');
+ if(!b)return;
+ ev.preventDefault();
+ backToHost();
+});
 root.addEventListener('pointermove',ev=>{if(ev.pointerType==='touch'||DEMO)return;S.mouse=toV(ev);});
 root.addEventListener('pointerleave',()=>{if(!DEMO)S.mouse={x:-999,y:-999};});
 root.addEventListener('click',ev=>{if(DEMO&&ev.isTrusted)return;const p=toV(ev);S.mouse=ev.pointerType==='touch'||COARSE?{x:-999,y:-999}:p;clickAt(p.x,p.y);});
