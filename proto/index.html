@@ -560,7 +560,7 @@ function recomputeRings(k){
 function ingest(k,d){
  const m=MACH[k];if(d.meta)takeMeta(machMeta,d.meta);
  if(d.inventory)m.inventory=String(d.inventory);
- if(d.host_stats)m.hostStats=d.host_stats;
+ m.hostStats=d.host_stats||null;
  const first=!m.loadedOnce,seen=new Set();
  (d.apps||[]).forEach(raw=>{
   if(isHidden(raw))return;seen.add(raw.id);let a=m.map.get(raw.id);
@@ -1962,7 +1962,7 @@ function structMachine(k){
  const m=MACH[k],s=SYS[k];
  let h='<div class="ph">'+machineIcon(k)+'<div><h2>'+esc(MLABEL[k])+'</h2><div class="sub" data-f="msub"></div></div><span class="pill" data-f="pill"><i></i><b data-f="pillt"></b></span></div>';
  if(m.st==='err'||m.staleErr)h+='<div class="err" data-f="merr"></div>';
- h+='<div class="cards" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="card"><div class="k">HOST CPU</div><div class="num" data-f="hcpu" style="font-size:20px">—</div><div class="sub" data-f="hcpus"></div></div><div class="card"><div class="k">HOST MEM</div><div class="num" data-f="hmem" style="font-size:20px">—</div><div class="sub" data-f="hmems"></div></div><div class="card"><div class="k">HOST GPU</div><div class="num" data-f="hgpu" style="font-size:20px">—</div><div class="sub" data-f="hgpus"></div></div></div>';
+ if(m.hostStats)h+='<div class="cards" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="card"><div class="k">HOST CPU</div><div class="num" data-f="hcpu" style="font-size:20px">—</div><div class="sub" data-f="hcpus"></div></div><div class="card"><div class="k">HOST MEM</div><div class="num" data-f="hmem" style="font-size:20px">—</div><div class="sub" data-f="hmems"></div></div><div class="card"><div class="k">HOST GPU</div><div class="num" data-f="hgpu" style="font-size:20px">—</div><div class="sub" data-f="hgpus"></div></div></div>';
  h+='<div class="cards"><div class="card"><div class="k">CPU · ALL CONTAINERS</div><div class="num" data-f="c1">—</div><div class="sub" data-f="c1s"></div></div><div class="card"><div class="k">MEMORY · ALL CONTAINERS</div><div class="num" data-f="c2">—</div><div class="sub" data-f="c2s"></div></div></div><canvas class="spark" id="spk-m"></canvas>';
  h+='<div class="sec">APPS</div>';
  if(!m.loadedOnce&&m.st!=='err')h+='<div class="shim"></div><div class="shim"></div><div class="shim"></div><div class="shim"></div>';
