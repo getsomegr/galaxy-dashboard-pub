@@ -111,6 +111,10 @@ def main(argv: list[str]) -> int:
         return 2
 
     cmd = args[0]
+    fail_commands = fixture.get("fail_commands") if isinstance(fixture.get("fail_commands"), dict) else {}
+    if cmd in fail_commands:
+        sys.stderr.write(str(fail_commands[cmd]) + "\n")
+        return 1
     if cmd == "ps":
         sys.stdout.write(_ps_rows(containers))
         return 0
