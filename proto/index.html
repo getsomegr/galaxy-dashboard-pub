@@ -29,6 +29,10 @@ body.mob #soundSettings,body.mob #departureSound{display:none}
 body.mob #soundMenuBtn{display:inline-flex}
 body.mob.soundMenuOpen #soundSettings{display:inline-flex;right:calc(max(12px,env(safe-area-inset-right)) + 52px)}
 body.mob.soundMenuOpen #departureSound{display:inline-flex}
+#setupBtn{display:none;left:max(12px,env(safe-area-inset-left));padding:0 14px}
+#setupBtn.on{display:inline-flex}
+#setupNote{display:none;position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 52px);z-index:20;max-width:min(280px,calc(100vw - 24px));padding:8px 10px;border-radius:10px;border:1px solid rgba(94,234,212,.28);background:rgba(6,24,24,.88);color:#8fe9da;font:600 11px/1.4 "JetBrains Mono",ui-monospace,Menlo,monospace;pointer-events:none}
+#setupNote.on{display:block}
 body.mob.soundMenuOpen #soundMenuBtn{display:none}
 #soundUi{position:fixed;inset:0;z-index:40;display:none;pointer-events:none}
 #soundUi.open{display:block;pointer-events:auto}
@@ -186,6 +190,7 @@ body.mob.landscape.lv3 .morebtn{min-height:36px;margin-bottom:2px}
 <div id="root"><canvas id="cv"></canvas><div id="tip"></div></div>
 <div id="hud">
  <div id="crumb"></div>
+ <a class="hb" id="setupBtn" href="/setup" aria-label="Open setup" title="Add or edit machines">SETUP</a>
  <button class="hb" id="soundMenuBtn" type="button" aria-label="Sound menu" aria-expanded="false" title="Sound menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
  <button class="hb" id="soundSettings" type="button" aria-label="Sound Settings" aria-haspopup="dialog" aria-expanded="false" title="Sound Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
  <button class="hb" id="departureSound" type="button" aria-label="Sound effects" aria-pressed="false" title="Enable sound effects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="waves" d="M16 8a6 6 0 010 8m3-11a10 10 0 010 14"/><path class="cross" d="m16 9 5 6m0-6-5 6"/></svg></button>
@@ -204,6 +209,7 @@ body.mob.landscape.lv3 .morebtn{min-height:36px;margin-bottom:2px}
  </div>
 </div>
 <div id="soundTip" role="tooltip"></div>
+<div id="setupNote">Setup only opens on the Galaxy machine itself.</div>
 <div id="hint"></div>
 <div id="pw"><div id="panel" class="closed"><div class="grab" id="grab" role="button" aria-label="Expand panel"><i></i></div><div class="pbody" id="pbody"></div></div></div>
 <button id="chip" type="button" aria-expanded="false"></button>
@@ -2355,6 +2361,13 @@ const grey=img=>{const c=mk(160,160),g=c.getContext('2d');g.drawImage(img,0,0,16
    if(d.labels&&typeof d.labels==='object'){CLAB=Object.create(null);for(const[k,v] of Object.entries(d.labels)){if(typeof k==='string'&&typeof v==='string')CLAB[k]=v;}}
   }
  }catch(e){console.error('failed to load /api/constellation:',e);}
+ try{
+  const r=await fetch('/api/setup/access',{cache:'no-store'});
+  const d=await r.json();
+  const btn=$('#setupBtn'),note=$('#setupNote');
+  if(r.ok&&d&&d.ok&&d.allowed){btn.classList.add('on');}
+  else if(r.ok&&d&&d.ok&&d.enabled&&!d.allowed){note.classList.add('on');}
+ }catch(e){}
  pollAll();setInterval(pollAll,6000);
  window.galaxyFx=galaxyFx;
  window.__g={get EV(){return EV;},knock,comets:{list:sky,streaks:cmStreaks,shower:cmShower,ambient:cmAmbient,recover:cmRecover,get orbit(){return cmOrb;},get worst(){return cmWorst;}},S,MACH,SYS,cam,get L(){return L;},hitTest,clickAt,openAll,focusSys,selectApp,back,outage,get appSel(){return appSel;},DET,adminLink,get VS(){return VS;},EMBER_S,GLY,ORBIT_GLYPHS,ICON,IMG,SPR,glyphHTML,iconKeyForApp,galaxyFx,fxWake,fxCollapse,fxHoverBH,fxInfall,fxInfallHit,fxRecover,fxLockin,fxConstellation,fxPortal,tier1Sfx,departureAudio,GalaxySound,soundState};

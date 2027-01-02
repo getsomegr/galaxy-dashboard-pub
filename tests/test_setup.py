@@ -597,3 +597,212 @@ class StderrLogTests(unittest.TestCase):
         machine = {"id": "workshop", "label": "workshop", "host": "", "docker": {"via": "local"}}
         ok, out, err = server.run_docker(machine, ["version"], timeout=10)
         self.assertIsInstance(err, str)
+
+
+def _non_loopback_host():
+    """Return a local address that is not loopback, or skip the test."""
+    import socket
+
+    candidates = []
+    try:
+        hostname = socket.gethostname()
+        candidates.extend(socket.gethostbyname_ex(hostname)[2])
+    except OSError:
+        pass
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect(("192.0.2.1", 80))
+        candidates.append(probe.getsockname()[0])
+        probe.close()
+    except OSError:
+        pass
+    for addr in candidates:
+        if addr and not addr.startswith("127.") and addr != "0.0.0.0":
+            return addr
+    raise unittest.SkipTest("no non-loopback IPv4 address available")
+
+
+class DashboardSetupReturnTests(unittest.TestCase):
+    def test_dashboard_has_setup_control_that_opens_setup(self):
+        html = (Path(__file__).resolve().parents[1] / "proto" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="setupBtn"', html)
+        self.assertIn('href="/setup"', html)
+        self.assertIn("/api/setup/access", html)
+        self.assertIn("Setup only opens on the Galaxy machine itself", html)
+
+    def test_setup_page_can_edit_saved_machines(self):
+        html = (Path(__file__).resolve().parents[1] / "proto" / "setup.html").read_text(encoding="utf-8")
+        self.assertIn("Edit", html)
+        self.assertIn("replace", html)
+
+
+class SetupReturnHttpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _require_wizard()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = Path(self.tmp.name) / "config.json"
+        self.config.write_text(
+            json.dumps(
+                {
+                    "machines": [
+                        {
+                            "id": "alpha",
+                            "label": "Alpha box",
+                            "host": "",
+                            "docker": {"via": "local"},
+                            "color": "#5eead4",
+                        },
+                        {
+                            "id": "beta",
+                            "label": "Beta box",
+                            "host": "nas.example",
+                            "docker": {"via": "ssh", "user": "docker", "key": "/tmp/id_ed25519"},
+                        },
+                    ],
+                    "custom_note": "keep-me",
+                }
+            ),
+            encoding="utf-8",
+        )
+        machines = server.load_config(self.config)
+        self.service = server.DashboardService(machines=machines)
+        handler = server.make_handler(
+            self.service,
+            setup_enabled=True,
+            config_path=self.config,
+        )
+        handler.log_message = lambda *args: None
+        self.http = server.ReusableThreadingHTTPServer(("0.0.0.0", 0), handler)
+        self.addCleanup(self.http.server_close)
+        thread = threading.Thread(target=self.http.serve_forever, args=(0.05,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.http.shutdown)
+        self.token = handler.setup_token
+        self.port = self.http.server_address[1]
+
+    def request(self, method, path, body=None, headers=None, status=None, host="127.0.0.1"):
+        payload = None if body is None else json.dumps(body).encode("utf-8")
+        hdrs = {"Host": f"{host}:{self.port}"}
+        if payload is not None:
+            hdrs["Content-Type"] = "application/json"
+            hdrs["Content-Length"] = str(len(payload))
+        if headers:
+            hdrs.update(headers)
+        with closing(HTTPConnection(host, self.port, timeout=5)) as client:
+            client.request(method, path, body=payload, headers=hdrs)
+            response = client.getresponse()
+            raw = response.read()
+            if status is not None:
+                self.assertEqual(response.status, status, raw)
+            return response.status, raw, dict(response.getheaders())
+
+    def auth_headers(self, host="127.0.0.1"):
+        origin_host = f"{host}:{self.port}"
+        return {
+            "X-Setup-Token": self.token,
+            "Origin": f"http://{origin_host}",
+        }
+
+    def test_local_access_allows_setup(self):
+        status, raw, _ = self.request("GET", "/api/setup/access", status=200)
+        data = json.loads(raw)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["enabled"])
+        self.assertTrue(data["allowed"])
+
+    def test_local_dashboard_html_is_served(self):
+        status, raw, headers = self.request("GET", "/", status=200)
+        self.assertIn("text/html", headers.get("Content-Type", ""))
+        self.assertIn(b'id="setupBtn"', raw)
+        self.assertIn(b'href="/setup"', raw)
+
+    def test_setup_loads_existing_config(self):
+        status, raw, _ = self.request("GET", "/api/setup/machines", status=200)
+        data = json.loads(raw)
+        ids = [m["id"] for m in data["machines"]]
+        self.assertEqual(ids, ["alpha", "beta"])
+        self.assertEqual(data["machines"][0]["label"], "Alpha box")
+        self.assertEqual(data["machines"][1]["host"], "nas.example")
+
+    def test_adding_a_machine_keeps_the_others(self):
+        status, raw, _ = self.request(
+            "POST",
+            "/api/setup/save",
+            body={"name": "gamma", "via": "local"},
+            headers=self.auth_headers(),
+            status=200,
+        )
+        data = json.loads(raw)
+        ids = [m["id"] for m in data["machines"]]
+        self.assertEqual(ids, ["alpha", "beta", "gamma"])
+        saved = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual([m["id"] for m in saved["machines"]], ["alpha", "beta", "gamma"])
+        self.assertEqual(saved["custom_note"], "keep-me")
+        self.assertEqual(saved["machines"][0]["color"], "#5eead4")
+        self.assertEqual(saved["machines"][0]["label"], "Alpha box")
+
+    def test_editing_a_machine_keeps_the_others(self):
+        status, raw, _ = self.request(
+            "POST",
+            "/api/setup/save",
+            body={"name": "alpha", "via": "local", "replace": True},
+            headers=self.auth_headers(),
+            status=200,
+        )
+        data = json.loads(raw)
+        ids = [m["id"] for m in data["machines"]]
+        self.assertEqual(ids, ["alpha", "beta"])
+        saved = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual([m["id"] for m in saved["machines"]], ["alpha", "beta"])
+        self.assertEqual(saved["machines"][0]["label"], "Alpha box")
+        self.assertEqual(saved["machines"][0]["color"], "#5eead4")
+        self.assertEqual(saved["machines"][1]["id"], "beta")
+        self.assertEqual(saved["custom_note"], "keep-me")
+        self.assertEqual([m["id"] for m in self.service.public_machines()], ["alpha", "beta"])
+
+    def test_non_local_visitor_cannot_open_setup(self):
+        remote = _non_loopback_host()
+        status, raw, _ = self.request("GET", "/setup", host=remote)
+        self.assertEqual(status, 403)
+        self.assertIn(b"setup is only available from this computer", raw)
+        status, raw, _ = self.request("GET", "/api/setup/machines", host=remote)
+        self.assertEqual(status, 403)
+        status, raw, _ = self.request("GET", "/api/setup/access", host=remote, status=200)
+        data = json.loads(raw)
+        self.assertTrue(data["enabled"])
+        self.assertFalse(data["allowed"])
+        self.assertNotIn(b"Alpha box", raw)
+
+
+class DemoSetupAccessTests(unittest.TestCase):
+    def test_demo_reports_setup_disabled(self):
+        import launch
+
+        fixture = Path(__file__).resolve().parents[1] / "demo" / "demo-data.json"
+        machines = json.loads(fixture.read_text(encoding="utf-8"))["machines"]
+        handler = server.make_handler(launch.DemoService(machines))
+        handler.log_message = lambda *args: None
+        http = server.ReusableThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(http.server_close)
+        thread = threading.Thread(target=http.serve_forever, args=(0.05,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(http.shutdown)
+        with closing(HTTPConnection(*http.server_address, timeout=5)) as client:
+            client.request("GET", "/api/setup/access")
+            response = client.getresponse()
+            raw = response.read()
+            self.assertEqual(response.status, 200, raw)
+            data = json.loads(raw)
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["enabled"])
+        self.assertFalse(data["allowed"])
+        with closing(HTTPConnection(*http.server_address, timeout=5)) as client:
+            client.request("GET", "/setup")
+            response = client.getresponse()
+            self.assertEqual(response.status, 403)

@@ -1001,13 +1001,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return True
 
             raw = setup_wizard.load_raw_config(self.config_path)
-            machine = setup_wizard.validate_machine(payload, setup_wizard.existing_machine_ids(raw) if path == "/api/setup/save" else set())
+            existing_ids = setup_wizard.existing_machine_ids(raw) if path == "/api/setup/save" else set()
+            replace = False
+            if path == "/api/setup/save" and payload.get("replace"):
+                name = payload.get("name")
+                if isinstance(name, str) and name.strip() in existing_ids:
+                    replace = True
+                    existing_ids = existing_ids - {name.strip()}
+            machine = setup_wizard.validate_machine(payload, existing_ids)
             if path == "/api/setup/test":
                 result = setup_wizard.test_connection(machine)
                 self._send_json(HTTPStatus.OK, result)
                 return True
 
-            data = setup_wizard.save_machine(self.config_path, machine)
+            data = setup_wizard.save_machine(self.config_path, machine, replace=replace)
             self._reload_from_config()
             self._send_json(HTTPStatus.OK, {"ok": True, "machines": setup_wizard.public_setup_machines(data)})
             return True
@@ -1043,6 +1050,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
             path = parsed.path
 
             if self._handle_setup_get(path):
+                return
+
+            if path == "/api/setup/access":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "enabled": bool(self.setup_enabled),
+                        "allowed": self._setup_allowed(),
+                    },
+                )
                 return
 
             if path == "/api/machines":

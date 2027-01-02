@@ -227,7 +227,13 @@ def save_machine(path: str | Path, machine: dict[str, Any], replace: bool = Fals
         if isinstance(entry, dict) and entry.get("id") == mid:
             if not replace:
                 raise SetupError(f"Machine name {mid!r} is already used.")
-            updated.append(machine)
+            merged = dict(entry)
+            merged["id"] = machine["id"]
+            if not str(merged.get("label") or "").strip():
+                merged["label"] = machine.get("label") or machine["id"]
+            merged["host"] = machine.get("host", "")
+            merged["docker"] = machine["docker"]
+            updated.append(merged)
             found = True
         else:
             updated.append(entry)
